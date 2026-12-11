@@ -22,6 +22,7 @@ for (const name of [
   "file_exists_lib",
   "save_song",
   "load_song",
+  "load_text",
   "control_step",
   "update_window",
   "change_theme",
