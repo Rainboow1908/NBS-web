@@ -137,7 +137,9 @@ controlCreate = controlCreate.replace(
     "\t\tvar nbs_render_scale = nbs_js_render_scale()\n" +
     "\t\tif (nbs_render_scale > 0) {\n" +
     "\t\t\twindow_scale = nbs_render_scale\n" +
-    "\t\t\thires = (window_scale > 1.25)\n" +
+    "\t\t\t// Any fractional DPR needs the hi-res atlases; the old 1.25\n" +
+    "\t\t\t// threshold left 125% on the low-res fonts and looked soft.\n" +
+    "\t\t\thires = (window_scale > 1)\n" +
     "\t\t}\n" +
     "\t}\n"
 );

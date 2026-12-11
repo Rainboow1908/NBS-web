@@ -221,22 +221,10 @@
     if (dpr < 1) dpr = 1;
     // GML rounds macOS scale to 2 or 1; match that so both sides agree.
     if (/Mac/i.test(navigator.platform || "")) dpr = dpr > 1.1 ? 2 : 1;
-
-    // Fractional Windows scaling (125-175%) makes GameMaker sample its
-    // font/sprite atlases at awkward ratios, which reads as slightly blurry.
-    // Supersample those to 2x; the browser then downsamples to the physical
-    // panel, matching how the UI looks at 200%.
-    var scale = dpr > 1 && dpr < 2 ? 2 : dpr;
-
-    // Keep the canvas memory bounded on very large viewports. Never go below
-    // the native DPR, only limit the extra supersampling.
-    var w = Math.max(1, window.innerWidth || 1);
-    var h = Math.max(1, window.innerHeight || 1);
-    var maxPixels = 12 * 1024 * 1024;
-    var maxScale = Math.sqrt(maxPixels / (w * h));
-    if (scale > maxScale) scale = Math.max(dpr, maxScale);
-    if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") && scale > 2) scale = 2;
-    return scale;
+    // Render 1:1 with physical pixels. Supersampling forced the compositor to
+    // resample every frame, which made 125-175% scaling look softer. The GML
+    // side enables hi-res fonts/sprites for DPR > 1 instead.
+    return dpr;
   }
 
   function canvasCssSize() {

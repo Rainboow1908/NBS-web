@@ -17,7 +17,7 @@ function update_window() {
 		// the layout keeps the same CSS size instead of shrinking/growing.
 		if (variable_global_exists("nbs_last_dpr") && global.nbs_last_dpr > 0 && bscale != global.nbs_last_dpr) {
 			window_scale = clamp(window_scale * bscale / global.nbs_last_dpr, 0.5, 4)
-			hires = (window_scale > 1.25)
+			hires = (window_scale > 1)
 		}
 		global.nbs_last_dpr = bscale
 		bww = floor(nbs_js_viewport_width() * bscale)
