@@ -41,15 +41,15 @@
       ".nbs-dialog .nbs-dialog-text{margin:0 0 8px}" +
       ".nbs-dialog .nbs-dialog-label{display:block;margin:0 0 6px}" +
       ".nbs-dialog input[type=text]{width:100%;box-sizing:border-box;margin:0 0 4px}" +
-      ".nbs-dialog footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}" +
-      ".nbs-dialog footer button{min-width:78px}" +
+      ".nbs-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px}" +
+      ".nbs-dialog-actions button{min-width:78px}" +
       ".nbs-dialog [role=progressbar]>div{transition:width .18s linear}" +
       ".nbs-progress-detail{color:#555;font-size:11px;margin-top:4px;white-space:pre-wrap;word-break:break-all;min-height:15px}" +
       ".nbs-progress-title{margin:0 0 6px}" +
       ".nbs-tray{position:fixed;right:14px;bottom:14px;z-index:94;display:none;min-width:96px}" +
       ".nbs-tray.show{display:block}" +
       ".nbs-dialog .title-bar-text{user-select:none}" +
-      ".nbs-dialog .title-bar{cursor:move;touch-action:none;user-select:none}";
+      ".nbs-dialog .title-bar{cursor:default;touch-action:none;user-select:none}";
     document.head.appendChild(style);
   }
 
@@ -108,6 +108,11 @@
     if (win._nbsModal) {
       modalOpen = false;
       modalRoot = null;
+      if (window.__nbsDialogKeys) {
+        window.onkeydown = window.__nbsDialogKeys.down;
+        window.onkeyup = window.__nbsDialogKeys.up;
+        window.__nbsDialogKeys = null;
+      }
     }
   }
 
@@ -214,9 +219,11 @@
     win.appendChild(body);
 
     if (opts.footer) {
-      var footer = el("footer", "window-footer");
-      footer.appendChild(opts.footer);
-      win.appendChild(footer);
+      // 7.css dialogs put their buttons in the body; a separate <footer>
+      // adds another border and a large empty strip.
+      var actions = el("div", "nbs-dialog-actions");
+      actions.appendChild(opts.footer);
+      body.appendChild(actions);
     }
 
     attachDrag(win, bar);
@@ -237,6 +244,13 @@
     ensureRoots();
     if (modalOpen) return null;
     modalOpen = true;
+    // GameMaker swallows key events on window.onkeydown/up. Disable them while
+    // a modal input is open; restore them when the dialog closes.
+    if (!window.__nbsDialogKeys) {
+      window.__nbsDialogKeys = { down: window.onkeydown, up: window.onkeyup };
+      window.onkeydown = null;
+      window.onkeyup = null;
+    }
     var backdrop = el("div", "nbs-modal-backdrop");
     var built = buildWindow(opts);
     var win = built.win;

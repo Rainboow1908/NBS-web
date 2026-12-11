@@ -233,7 +233,17 @@ function nbs_js_take_export_request() {
 
 var nbs_capture = null;
 
+// Authentic browser flow: ask for the filename before rendering, so the
+// progress window never appears while the user is still choosing a name.
 function nbs_js_export_audio(nbsBase64, name, format) {
+  nbs_js_await_name(name).then(function (finalName) {
+    if (!finalName) return 0;
+    return nbs_js_export_audio_now(nbsBase64, finalName, format);
+  });
+  return 1;
+}
+
+function nbs_js_export_audio_now(nbsBase64, name, format) {
   var progress = window.__nbsDialog ? window.__nbsDialog.progress("导出音频", "正在导出音频") : null;
   function setProg(value, text) {
     if (progress) progress.set(value, text);
@@ -354,7 +364,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
       }
       source.start(note.tick / Math.max(0.1, tempo));
     });
-    setProg(25, "正在离线渲染音轨…");
+    setProg(20, "正在渲染 20% · 剩余时间计算中…");
     // OfflineAudioContext has no progress event. Suspending at intervals gives
     // real progress for long songs instead of sitting at 25% for a minute.
     var renderStep = Math.max(0.5, Math.min(2, duration / 100));
@@ -367,7 +377,9 @@ function nbs_js_export_audio(nbsBase64, name, format) {
             var pct = Math.round(frac * 100);
             var elapsed = (performance.now() - renderStart) / 1000;
             var remain = frac > 0.01 ? Math.max(0, Math.round(elapsed / frac - elapsed)) : null;
-            setProg(25 + frac * 30, "正在渲染 " + pct + "%" + (remain != null ? " · 剩余约 " + remain + " 秒" : ""));
+            var overall = 20 + frac * 35;
+            var opct = Math.round(overall);
+            setProg(overall, "正在渲染 " + opct + "%" + (remain != null ? " · 剩余约 " + remain + " 秒" : ""));
             ctx.resume();
           }).catch(function () {});
         } catch (e) {}
@@ -404,7 +416,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
             var wpct = Math.round(wf * 100);
             var wel = (performance.now() - writeStart) / 1000;
             var wrem = wf > 0.01 ? Math.max(0, Math.round(wel / wf - wel)) : null;
-            setProg(55 + wf * 35, "正在写入 WAV… " + wpct + "%" + (wrem != null ? " · 剩余约 " + wrem + " 秒" : ""));
+            setProg(55 + wf * 35, "正在写入 WAV… " + Math.round(55 + wf * 35) + "%" + (wrem != null ? " · 剩余约 " + wrem + " 秒" : ""));
           }
         }
         setProg(92, "正在保存 WAV…");
@@ -432,7 +444,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
             var epct = Math.round(ef * 100);
             var eel = (performance.now() - encStart) / 1000;
             var erem = ef > 0.01 ? Math.max(0, Math.round(eel / ef - eel)) : null;
-            setProg(55 + ef * 35, "正在编码 MP3… " + epct + "%" + (erem != null ? " · 剩余约 " + erem + " 秒" : ""));
+            setProg(55 + ef * 35, "正在编码 MP3… " + Math.round(55 + ef * 35) + "%" + (erem != null ? " · 剩余约 " + erem + " 秒" : ""));
           }
         }
         var tail = enc.flush();
