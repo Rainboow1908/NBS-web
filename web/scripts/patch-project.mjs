@@ -120,6 +120,28 @@ controlCreate = controlCreate.replace(
   "\tif (!isplayer && os_browser == browser_not_a_browser) window_maximize()\n"
 );
 
+// load_settings() runs later and can restore a saved window_scale. On the web
+// window_scale is the buffer-to-logical ratio, so it must match the render
+// scale the wrapper chose (including 2x supersampling) to keep layout at CSS
+// size. UI zoom from the settings is intentionally not carried across builds.
+const oldScaleZeroBlock = /\tif \(window_scale = 0\) \{[\s\S]*?\n\t\}\n/;
+if (!oldScaleZeroBlock.test(controlCreate)) {
+  console.error("Expected window_scale fallback block not found in control_create.gml");
+  process.exit(1);
+}
+controlCreate = controlCreate.replace(
+  oldScaleZeroBlock,
+  (block) =>
+    block +
+    "\tif (os_browser != browser_not_a_browser) {\n" +
+    "\t\tvar nbs_render_scale = nbs_js_render_scale()\n" +
+    "\t\tif (nbs_render_scale > 0) {\n" +
+    "\t\t\twindow_scale = nbs_render_scale\n" +
+    "\t\t\thires = (window_scale > 1.25)\n" +
+    "\t\t}\n" +
+    "\t}\n"
+);
+
 const oldScaleLine = "\tif (window_scale > 2 && is_mobile()) window_scale = 2\n";
 if (!controlCreate.includes(oldScaleLine)) {
   console.error("Expected window_scale clamp not found in control_create.gml");
@@ -128,7 +150,11 @@ if (!controlCreate.includes(oldScaleLine)) {
 controlCreate = controlCreate.replace(
   oldScaleLine,
   oldScaleLine +
-    "\tif (os_browser != browser_not_a_browser) window_set_size(floor(browser_width * (display_get_dpi_x() / 96)), floor(browser_height * (display_get_dpi_x() / 96)))\n"
+    "\tif (os_browser != browser_not_a_browser) {\n" +
+    "\t\tvar nbs_boot_scale = nbs_js_render_scale()\n" +
+    "\t\tif (nbs_boot_scale <= 0) nbs_boot_scale = display_get_dpi_x() / 96\n" +
+    "\t\twindow_set_size(floor(browser_width * nbs_boot_scale), floor(browser_height * nbs_boot_scale))\n" +
+    "\t}\n"
 );
 
 const oldMinSizeBlock =
