@@ -19,6 +19,12 @@
 
   document.title = "NBSweb";
 
+  // The stock HTML5 template normally defines this global. Without it the
+  // runtime resolves file_text_open_read()/load_text() against "html5game/",
+  // so reading noteblockstudio/data/*.txt becomes a 404 ("Illegal file
+  // handle"). Point it at the actual game folder used by this export.
+  window.g_GameMakerHTML5Dir = "noteblockstudio/";
+
   // GameMaker's HTML5 buffer-sound path uses a very crude resampler when the
   // AudioContext rate differs from the sound rate. The GML passes 44100, so
   // force the context to 44100 and let the browser do high-quality output
@@ -143,14 +149,16 @@
     }
   }
 
-  var lastFatalText = "";
+  var lastFatalKey = "";
   var lastFatalAt = 0;
   function showFatal(message) {
     hideLoading();
     var value = String(message || "未知错误");
-    // console.error + window.onerror can both report the same exception.
-    if (value === lastFatalText && Date.now() - lastFatalAt < 5000) return;
-    lastFatalText = value;
+    // console.error + window.onerror can both report the same exception with
+    // slightly different stack text.
+    var key = value.slice(0, 220);
+    if (key === lastFatalKey && Date.now() - lastFatalAt < 5000) return;
+    lastFatalKey = key;
     lastFatalAt = Date.now();
     if (window.__nbsDialog) {
       window.__nbsDialog.alert("运行错误：" + value.slice(0, 900), "运行错误", {
