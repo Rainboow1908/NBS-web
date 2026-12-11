@@ -249,7 +249,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
     if (progress) progress.set(value, text);
   }
   try {
-    setProg(5, "正在解析歌曲…");
+    setProg(0, "正在解析歌曲…");
     var pcmMap = window.__nbsPcmByName || {};
     var raw = nbs_js_b64_to_bytes(nbsBase64);
     var view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -322,7 +322,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
       "flute.ogg", "bell.ogg", "icechime.ogg", "iron_xylophone.ogg", "cow_bell.ogg",
       "didgeridoo.ogg", "bit.ogg", "banjo.ogg", "pling.ogg", "xylobone.ogg"
     ];
-    setProg(15, "正在准备音轨…");
+    setProg(0, "正在准备音轨…");
     var maxTick = Math.max(songLength, notes.reduce(function (m, n) { return Math.max(m, n.tick); }, 0));
     var duration = Math.max(1, maxTick / Math.max(0.1, tempo) + 2);
     var ctx = new OfflineAudioContext(2, Math.ceil(duration * 44100), 44100);
@@ -364,7 +364,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
       }
       source.start(note.tick / Math.max(0.1, tempo));
     });
-    setProg(20, "正在渲染 20% · 剩余时间计算中…");
+    setProg(0, "正在渲染 0% · 剩余时间计算中…");
     // OfflineAudioContext has no progress event. Suspending at intervals gives
     // real progress for long songs instead of sitting at 25% for a minute.
     var renderStep = Math.max(0.5, Math.min(2, duration / 100));
@@ -377,7 +377,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
             var pct = Math.round(frac * 100);
             var elapsed = (performance.now() - renderStart) / 1000;
             var remain = frac > 0.01 ? Math.max(0, Math.round(elapsed / frac - elapsed)) : null;
-            var overall = 20 + frac * 35;
+            var overall = frac * 80;
             var opct = Math.round(overall);
             setProg(overall, "正在渲染 " + opct + "%" + (remain != null ? " · 剩余约 " + remain + " 秒" : ""));
             ctx.resume();
@@ -386,7 +386,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
       })(rt);
     }
     return ctx.startRendering().then(function (audio) {
-      setProg(55, "正在写入文件…");
+      setProg(80, "正在写入文件…");
       var left = audio.getChannelData(0);
       var right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
       var total = left.length;
@@ -416,10 +416,10 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
             var wpct = Math.round(wf * 100);
             var wel = (performance.now() - writeStart) / 1000;
             var wrem = wf > 0.01 ? Math.max(0, Math.round(wel / wf - wel)) : null;
-            setProg(55 + wf * 35, "正在写入 WAV… " + Math.round(55 + wf * 35) + "%" + (wrem != null ? " · 剩余约 " + wrem + " 秒" : ""));
+            setProg(80 + wf * 15, "正在写入 WAV… " + Math.round(80 + wf * 15) + "%" + (wrem != null ? " · 剩余约 " + wrem + " 秒" : ""));
           }
         }
-        setProg(92, "正在保存 WAV…");
+        setProg(97, "正在保存 WAV…");
         nbs_js_download(/\.wav$/i.test(outName) ? outName : outName + ".wav", nbs_js_bytes_to_b64(bytes), 1).then(function (finalName) {
           if (progress) {
             if (finalName) progress.done("已导出：" + finalName);
@@ -444,7 +444,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
             var epct = Math.round(ef * 100);
             var eel = (performance.now() - encStart) / 1000;
             var erem = ef > 0.01 ? Math.max(0, Math.round(eel / ef - eel)) : null;
-            setProg(55 + ef * 35, "正在编码 MP3… " + Math.round(55 + ef * 35) + "%" + (erem != null ? " · 剩余约 " + erem + " 秒" : ""));
+            setProg(80 + ef * 15, "正在编码 MP3… " + Math.round(80 + ef * 15) + "%" + (erem != null ? " · 剩余约 " + erem + " 秒" : ""));
           }
         }
         var tail = enc.flush();
@@ -452,7 +452,7 @@ function nbs_js_export_audio_now(nbsBase64, name, format) {
         var size = chunks.reduce(function (a, c) { return a + c.length; }, 0);
         var mp3 = new Uint8Array(size), at = 0;
         chunks.forEach(function (c) { mp3.set(c, at); at += c.length; });
-        setProg(92, "正在保存 MP3…");
+        setProg(97, "正在保存 MP3…");
         nbs_js_download(/\.mp3$/i.test(outName) ? outName : outName + ".mp3", nbs_js_bytes_to_b64(mp3), 1).then(function (finalName) {
           if (progress) {
             if (finalName) progress.done("已导出：" + finalName);

@@ -45,7 +45,6 @@
       ".nbs-dialog-actions button{min-width:78px}" +
       ".nbs-dialog [role=progressbar]>div{transition:width .18s linear}" +
       ".nbs-progress-detail{color:#555;font-size:11px;margin-top:4px;white-space:pre-wrap;word-break:break-all;min-height:15px}" +
-      ".nbs-progress-title{margin:0 0 6px}" +
       ".nbs-tray{position:fixed;right:14px;bottom:14px;z-index:94;display:none;min-width:96px}" +
       ".nbs-tray.show{display:block}" +
       ".nbs-dialog .title-bar-text{user-select:none}" +
@@ -384,7 +383,6 @@
   api.progress = function (title, label) {
     ensureRoots();
     var content = el("div");
-    var head = el("p", "nbs-progress-title", label || "处理中…");
     var bar = el("div");
     bar.setAttribute("role", "progressbar");
     bar.classList.add("animate");
@@ -394,8 +392,7 @@
     var fill = el("div");
     fill.style.width = "0%";
     bar.appendChild(fill);
-    var detail = el("div", "nbs-progress-detail", "");
-    content.appendChild(head);
+    var detail = el("div", "nbs-progress-detail", label || "");
     content.appendChild(bar);
     content.appendChild(detail);
 
@@ -420,9 +417,6 @@
         fill.style.width = v + "%";
         bar.setAttribute("aria-valuenow", String(Math.round(v)));
         if (text !== undefined) detail.textContent = String(text);
-      },
-      title: function (text) {
-        head.textContent = String(text);
       },
       done: function (text) {
         api2.set(100, text || "已完成");
