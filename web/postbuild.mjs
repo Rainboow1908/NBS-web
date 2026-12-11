@@ -2,9 +2,9 @@
 // No file in the upstream source tree is modified.
 //
 // Usage: node postbuild.mjs <html5-output-dir>
-import { copyFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 const out = resolve(process.argv[2] ?? ".");
 const htmlPath = join(out, "nbsweb.html");
@@ -13,6 +13,45 @@ if (!existsSync(htmlPath) || !existsSync(gameDir)) {
   console.error("HTML5 output not found in", out);
   process.exit(1);
 }
+
+// The GML builds every bundled path with lowercase "data", "songs" and
+// "patterns". Cloudflare serves assets case-sensitively, so the directory
+// entries on disk must be lowercase too. Windows is case-insensitive, which
+// means a plain rename("Data","data") can be a no-op; go through a temp name
+// to actually change the on-disk case.
+function renameDirCase(dir) {
+  const base = dir.split(/[\\/]/).pop();
+  const lower = base.toLowerCase();
+  if (!base || base === lower) return dir;
+  const parent = dirname(dir);
+  const target = join(parent, lower);
+  const tmp = join(parent, base + "__nbs_case_tmp");
+  rmSync(tmp, { recursive: true, force: true });
+  try {
+    renameSync(dir, tmp);
+    renameSync(tmp, target);
+    return target;
+  } catch (e) {
+    console.warn("[postbuild] could not lowercase", dir, e.message);
+    return dir;
+  }
+}
+
+function lowercaseDirs(dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (!statSync(p).isDirectory()) continue;
+    const renamed = renameDirCase(p);
+    lowercaseDirs(renamed);
+  }
+}
+
+for (const name of ["Data", "Songs", "Patterns"]) {
+  const p = join(gameDir, name);
+  if (existsSync(p)) renameDirCase(p);
+}
+const dataDir = join(gameDir, "data");
+if (existsSync(dataDir)) lowercaseDirs(dataDir);
 
 function walk(dir, exts) {
   const result = [];
@@ -26,7 +65,7 @@ function walk(dir, exts) {
 }
 
 // --- 1. sound manifest -------------------------------------------------------
-const soundsDir = join(gameDir, "Data", "Sounds");
+const soundsDir = join(gameDir, "data", "sounds");
 const sounds = [];
 if (existsSync(soundsDir)) {
   for (const p of walk(soundsDir, [".ogg"])) {
@@ -36,17 +75,7 @@ if (existsSync(soundsDir)) {
 }
 writeFileSync(join(out, "sounds.json"), JSON.stringify(sounds), "utf8");
 
-// Lowercase aliases so the desktop-oriented GML's "data/sounds/..." paths work
-// on case-sensitive hosts such as Cloudflare Workers.
-for (const [from, to] of [
-  [join(gameDir, "Data", "Sounds"), join(gameDir, "data", "sounds")],
-  [join(gameDir, "Songs"), join(gameDir, "songs")],
-  [join(gameDir, "Patterns"), join(gameDir, "patterns")]
-]) {
-  if (existsSync(from) && !existsSync(to)) {
-    cpSync(from, to, { recursive: true });
-  }
-}
+
 
 // --- 2. locate obfuscated runtime symbols -----------------------------------
 const gameJs = readdirSync(gameDir).find((n) => n === "Minecraft Note Block Studio.js");
@@ -336,7 +365,7 @@ writeFileSync(
 // them in the public web deployment wastes >30 MB and exposes binaries that
 // HTML5 never requests. Keep only files the browser runtime uses.
 function trimDesktopAssets(root) {
-  for (const rel of ["noteblockstudio/Data/Fonts", "noteblockstudio/Data/Python"]) {
+  for (const rel of ["noteblockstudio/data/fonts", "noteblockstudio/data/python"]) {
     rmSync(join(root, rel), { recursive: true, force: true });
   }
   const dropExt = new Set([".exe", ".dll", ".bat", ".plist", ".c"]);

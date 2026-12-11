@@ -143,9 +143,15 @@
     }
   }
 
+  var lastFatalText = "";
+  var lastFatalAt = 0;
   function showFatal(message) {
     hideLoading();
     var value = String(message || "未知错误");
+    // console.error + window.onerror can both report the same exception.
+    if (value === lastFatalText && Date.now() - lastFatalAt < 5000) return;
+    lastFatalText = value;
+    lastFatalAt = Date.now();
     if (window.__nbsDialog) {
       window.__nbsDialog.alert("运行错误：" + value.slice(0, 900), "运行错误", {
         sticky: true,
