@@ -346,6 +346,82 @@
     };
   })();
 
+  // GameMaker's file_exists() uses a *synchronous* HEAD XHR. At startup it is
+  // called for many bundled/fake paths; on a high-latency link every call
+  // freezes the main thread for seconds. Answer those probes from the build
+  // manifest instead of touching the network.
+  var fileManifest = null;
+  var fileManifestLower = null;
+  var fileManifestReady = false;
+
+  function normalizeFsPath(path) {
+    var value = String(path || "");
+    var hash = value.indexOf("#");
+    if (hash >= 0) value = value.slice(0, hash);
+    var query = value.indexOf("?");
+    if (query >= 0) value = value.slice(0, query);
+    value = value.replace(/\\/g, "/");
+    var origin = /^[a-z]+:\/\/[^/]*\//i.exec(value);
+    if (origin) value = value.slice(origin[0].length);
+    value = value.replace(/^\.?\//, "").replace(/^\/+/, "");
+    try {
+      value = decodeURI(value);
+    } catch (e) {}
+    return value;
+  }
+
+  function nbsFileExists(path) {
+    var value = normalizeFsPath(path);
+    if (!value) return false;
+    if (/\/(settings|settings_dev)\.ini$/i.test(value)) return true;
+    var base = value.split("/").pop();
+    if (base && pcmByName[base]) return true;
+    if (!fileManifestReady) return false;
+    if (fileManifest[value] !== undefined) return true;
+    return fileManifestLower[value.toLowerCase()] !== undefined;
+  }
+
+  function loadFileManifest() {
+    return fetch("files.json", { cache: "no-cache" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (list) {
+        if (!Array.isArray(list)) return;
+        fileManifest = Object.create(null);
+        fileManifestLower = Object.create(null);
+        for (var i = 0; i < list.length; i++) {
+          var p = normalizeFsPath(list[i]);
+          if (!p) continue;
+          fileManifest[p] = 1;
+          fileManifestLower[p.toLowerCase()] = 1;
+        }
+        fileManifestReady = true;
+        if (window.__nbsDebug) window.__nbsDebug.files = list.length;
+      })
+      .catch(function () {});
+  }
+
+  (function patchSyncHead() {
+    if (!window.XMLHttpRequest) return;
+    var nativeOpen = XMLHttpRequest.prototype.open;
+    var nativeSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url, async) {
+      this.__nbsHead = String(method || "").toUpperCase() === "HEAD" && async === false;
+      this.__nbsHeadUrl = url;
+      return nativeOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (this.__nbsHead && fileManifestReady) {
+        var exists = nbsFileExists(this.__nbsHeadUrl);
+        try {
+          Object.defineProperty(this, "status", { value: exists ? 200 : 404, configurable: true });
+          Object.defineProperty(this, "readyState", { value: 4, configurable: true });
+        } catch (e) {}
+        return;
+      }
+      return nativeSend.apply(this, arguments);
+    };
+  })();
+
   // HTML5 browsers cap the number of live AudioContexts (Chrome ~6). Creating
   // one context per instrument made startup stall once that limit was hit.
   // Decode every instrument with a single shared context instead.
@@ -727,6 +803,6 @@
   // start only after the OGG samples have been decoded.
   window.onload = null;
   window.addEventListener("load", function () {
-    Promise.all([loadSounds(), ensureSettings()]).then(startGame);
+    Promise.all([loadSounds(), ensureSettings(), loadFileManifest()]).then(startGame);
   });
 })();

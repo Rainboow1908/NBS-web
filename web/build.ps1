@@ -18,10 +18,12 @@ $Temp = Join-Path $Work "temp"
 $Cache = Join-Path $Work "cache"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-Write-Host "[1/4] Copying pristine upstream source"
-if (Test-Path $Build) { Remove-Item $Build -Recurse -Force }
+Write-Host "[1/4] Syncing pristine upstream source"
+# Mirror instead of a full delete+copy. Copying ~5,800 small files from scratch
+# can take many minutes on machines with aggressive antivirus; /MIR only
+# rewrites what changed since the previous build.
 New-Item -ItemType Directory -Force -Path $Build | Out-Null
-robocopy $Source $Build /E /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $Source $Build /MIR /MT:16 /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
 
 Write-Host "[1.5/4] Applying minimal file-bridge patches"
@@ -97,7 +99,7 @@ try {
 Write-Host "[4/4] Publishing to $Out"
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
-robocopy $Raw $Out /E /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $Raw $Out /E /MT:16 /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "publish failed: $LASTEXITCODE" }
 
 $files = Get-ChildItem $Out -Recurse -File

@@ -311,6 +311,23 @@ function trimDesktopAssets(root) {
 }
 trimDesktopAssets(out);
 
+// Runtime file_exists() performs a synchronous HEAD XHR in the HTML5 runtime.
+// On a slow link each call blocks the main thread for seconds. Ship the final
+// file list so the wrapper can answer from memory instead.
+function listFiles(root) {
+  const result = [];
+  const walkDir = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const abs = join(dir, name);
+      if (statSync(abs).isDirectory()) walkDir(abs);
+      else result.push(relative(root, abs).split(sep).join("/"));
+    }
+  };
+  walkDir(root);
+  return result.filter((p) => p !== "files.json" && p !== "_headers");
+}
+writeFileSync(join(out, "files.json"), JSON.stringify(listFiles(out)), "utf8");
+
 console.log(
   `Post-build: ${sounds.length} sounds; audio=${audioSym}; buffer=${bufferSym}; wrap=${wrapSym}; exists=${existsSym || "n/a"}`
 );
