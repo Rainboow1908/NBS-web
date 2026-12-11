@@ -260,6 +260,23 @@ audioExport = audioExport.replace(
 );
 writeFileSync(audioExportPath, audioExport, "utf8");
 
+// Schematic/data-pack compatibility warnings are informational. In the
+// browser a native confirm() blocks the whole app, so show the warning as a
+// 7.css notification and continue instead of asking for a synchronous answer.
+const calculateSizePath = join(project, "scripts", "calculate_size", "calculate_size.gml");
+let calculateSize = readFileSync(calculateSizePath, "utf8");
+const warningCount = (calculateSize.match(/if \(!question\([^\n]+\)\) return 0/g) || []).length;
+if (warningCount === 0) {
+  console.error("Expected compatibility question(s) not found in calculate_size.gml");
+  process.exit(1);
+}
+calculateSize = calculateSize.replace(
+  /if \(!question\(([^\n]+)\)\) return 0/g,
+  (_m, args) =>
+    `if (os_browser == browser_not_a_browser) {\n\t    message(${args})\n\t} else if (!question(${args})) return 0`
+);
+writeFileSync(calculateSizePath, calculateSize, "utf8");
+
 // Data-pack export still needs a real ZIP builder. Do not write temp files
 // into localStorage and then claim success in the browser.
 const datapackPath = join(project, "scripts", "datapack_export", "datapack_export.gml");

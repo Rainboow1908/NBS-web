@@ -33,22 +33,23 @@
       ".nbs-stack{position:fixed;right:14px;bottom:56px;z-index:70;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-height:70vh;overflow:auto;padding:2px;pointer-events:none}" +
       ".nbs-stack .window{width:min(360px,calc(100vw - 28px));position:relative !important;left:auto !important;top:auto !important;right:auto !important;bottom:auto !important;margin:0 !important;transform:none !important;opacity:1 !important;visibility:visible !important;pointer-events:auto;z-index:auto}" +
       ".nbs-stack .window.nbs-floating,.nbs-modal-backdrop .window.nbs-floating{position:fixed !important;margin:0 !important;transform:none !important;opacity:1 !important;visibility:visible !important;z-index:95}" +
+      ".nbs-dialog.nbs-floating{position:fixed !important;margin:0 !important;transform:none !important;opacity:1 !important;visibility:visible !important;z-index:95}" +
       ".nbs-modal-backdrop{position:fixed;inset:0;z-index:92;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.28);backdrop-filter:none;pointer-events:auto}" +
       ".nbs-modal-backdrop .window{width:min(440px,calc(100vw - 32px));position:relative !important;left:auto !important;top:auto !important;margin:0 !important;transform:none !important;opacity:1 !important;visibility:visible !important;z-index:93}" +
       ".nbs-dialog,.nbs-dialog .window-body{color:#111}" +
       ".nbs-dialog .window-body{font:var(--w7-font);line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto}" +
-      ".nbs-dialog .title-bar-text{color:#000;text-shadow:0 0 7px #fff,0 0 7px #fff,0 0 7px #fff,0 0 7px #fff}" +
       ".nbs-dialog .nbs-dialog-text{margin:0 0 8px}" +
       ".nbs-dialog .nbs-dialog-label{display:block;margin:0 0 6px}" +
       ".nbs-dialog input[type=text]{width:100%;box-sizing:border-box;margin:0 0 4px}" +
       ".nbs-dialog footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}" +
       ".nbs-dialog footer button{min-width:78px}" +
+      ".nbs-dialog [role=progressbar]>div{transition:width .18s linear}" +
       ".nbs-progress-detail{color:#555;font-size:11px;margin-top:4px;white-space:pre-wrap;word-break:break-all;min-height:15px}" +
-      ".nbs-progress-title{font-weight:600;margin:0 0 6px}" +
+      ".nbs-progress-title{margin:0 0 6px}" +
       ".nbs-tray{position:fixed;right:14px;bottom:14px;z-index:94;display:none;min-width:96px}" +
       ".nbs-tray.show{display:block}" +
       ".nbs-dialog .title-bar-text{user-select:none}" +
-      ".nbs-dialog .title-bar{cursor:default;touch-action:none}";
+      ".nbs-dialog .title-bar{cursor:move;touch-action:none;user-select:none}";
     document.head.appendChild(style);
   }
 
@@ -114,29 +115,58 @@
     handle.addEventListener("pointerdown", function (ev) {
       if (ev.button !== 0) return;
       if (ev.target && ev.target.closest && ev.target.closest("button,input,select,textarea,a")) return;
+
       var rect = win.getBoundingClientRect();
+      // A stack child can be clipped or reflowed by the flex parent. Once the
+      // user starts dragging, detach it and position it against the viewport.
+      if (win.parentNode && win.parentNode.classList && win.parentNode.classList.contains("nbs-stack")) {
+        document.body.appendChild(win);
+      }
       win.classList.add("nbs-floating");
       win.style.width = rect.width + "px";
-      win.style.left = rect.left + "px";
-      win.style.top = rect.top + "px";
+      // The stack/modal CSS pins left/top with !important; use inline
+      // !important too, otherwise the drag is ignored and the window reflows.
+      win.style.setProperty("left", rect.left + "px", "important");
+      win.style.setProperty("top", rect.top + "px", "important");
       win.style.zIndex = String(++zIndex);
+
       var startX = ev.clientX;
       var startY = ev.clientY;
       var originX = rect.left;
       var originY = rect.top;
+      var captured = false;
       function move(e) {
         var maxX = Math.max(0, window.innerWidth - rect.width);
         var maxY = Math.max(0, window.innerHeight - rect.height);
-        win.style.left = Math.max(0, Math.min(maxX, originX + e.clientX - startX)) + "px";
-        win.style.top = Math.max(0, Math.min(maxY, originY + e.clientY - startY)) + "px";
+        win.style.setProperty("left", Math.max(0, Math.min(maxX, originX + e.clientX - startX)) + "px", "important");
+        win.style.setProperty("top", Math.max(0, Math.min(maxY, originY + e.clientY - startY)) + "px", "important");
       }
       function up() {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        handle.removeEventListener("pointercancel", up);
         document.removeEventListener("pointermove", move);
         document.removeEventListener("pointerup", up);
+        if (captured && handle.releasePointerCapture) {
+          try { handle.releasePointerCapture(ev.pointerId); } catch (e) {}
+        }
       }
-      document.addEventListener("pointermove", move);
-      document.addEventListener("pointerup", up, { once: true });
+      if (handle.setPointerCapture) {
+        try {
+          handle.setPointerCapture(ev.pointerId);
+          captured = true;
+        } catch (e) {}
+      }
+      if (captured) {
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up, { once: true });
+        handle.addEventListener("pointercancel", up, { once: true });
+      } else {
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", up, { once: true });
+      }
       ev.preventDefault();
+      ev.stopPropagation();
     });
   }
 
@@ -146,6 +176,12 @@
     win.setAttribute("role", "dialog");
     win.setAttribute("aria-label", opts.title || "NBSweb");
     if (opts.modal) win.classList.add("nbs-modal-window");
+    // GameMaker listens on window.onkeydown and prevents the browser default,
+    // which makes dialog inputs impossible to type into. Keep keyboard events
+    // inside the dialog; the input's own default action still runs.
+    ["keydown", "keyup", "keypress", "beforeinput", "input"].forEach(function (type) {
+      win.addEventListener(type, function (ev) { ev.stopPropagation(); }, false);
+    });
 
     var bar = el("div", "title-bar");
     var title = el("div", "title-bar-text", opts.title || "NBSweb");
@@ -290,7 +326,7 @@
       function finish(value) {
         if (settled) return;
         settled = true;
-        document.removeEventListener("keydown", onKey);
+        if (win) win.removeEventListener("keydown", onKey);
         closeWindow(win);
         resolve(value);
       }
@@ -323,7 +359,7 @@
       cancel.addEventListener("click", function () {
         finish(null);
       });
-      document.addEventListener("keydown", onKey);
+      win.addEventListener("keydown", onKey);
       setTimeout(function () {
         input.focus();
         input.select();
@@ -337,6 +373,7 @@
     var head = el("p", "nbs-progress-title", label || "处理中…");
     var bar = el("div");
     bar.setAttribute("role", "progressbar");
+    bar.classList.add("animate");
     bar.setAttribute("aria-valuemin", "0");
     bar.setAttribute("aria-valuemax", "100");
     bar.setAttribute("aria-valuenow", "0");

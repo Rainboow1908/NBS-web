@@ -357,12 +357,17 @@ function nbs_js_export_audio(nbsBase64, name, format) {
     setProg(25, "正在离线渲染音轨…");
     // OfflineAudioContext has no progress event. Suspending at intervals gives
     // real progress for long songs instead of sitting at 25% for a minute.
-    var renderStep = Math.max(1, Math.min(5, duration / 20));
+    var renderStep = Math.max(0.5, Math.min(2, duration / 100));
+    var renderStart = performance.now();
     for (var rt = renderStep; rt < duration; rt += renderStep) {
       (function (t) {
         try {
           ctx.suspend(t).then(function () {
-            setProg(25 + (t / duration) * 25, "正在渲染 " + Math.round((t / duration) * 100) + "%");
+            var frac = t / duration;
+            var pct = Math.round(frac * 100);
+            var elapsed = (performance.now() - renderStart) / 1000;
+            var remain = frac > 0.01 ? Math.max(0, Math.round(elapsed / frac - elapsed)) : null;
+            setProg(25 + frac * 30, "正在渲染 " + pct + "%" + (remain != null ? " · 剩余约 " + remain + " 秒" : ""));
             ctx.resume();
           }).catch(function () {});
         } catch (e) {}
@@ -375,6 +380,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
       var total = left.length;
       var outName = String(name || "audio");
       if (String(format).toLowerCase() === "wav") {
+        var writeStart = performance.now();
         var bytes = new Uint8Array(44 + total * 4);
         var dv = new DataView(bytes.buffer);
         dv.setUint32(0, 0x46464952, true);
@@ -393,7 +399,13 @@ function nbs_js_export_audio(nbsBase64, name, format) {
         for (var i = 0; i < total; i++) {
           dv.setInt16(44 + i * 4, Math.max(-1, Math.min(1, left[i])) * 32767, true);
           dv.setInt16(46 + i * 4, Math.max(-1, Math.min(1, right[i])) * 32767, true);
-          if ((i & 16383) === 0) setProg(55 + (i / total) * 35, "正在写入 WAV…");
+          if ((i & 16383) === 0) {
+            var wf = i / total;
+            var wpct = Math.round(wf * 100);
+            var wel = (performance.now() - writeStart) / 1000;
+            var wrem = wf > 0.01 ? Math.max(0, Math.round(wel / wf - wel)) : null;
+            setProg(55 + wf * 35, "正在写入 WAV… " + wpct + "%" + (wrem != null ? " · 剩余约 " + wrem + " 秒" : ""));
+          }
         }
         setProg(92, "正在保存 WAV…");
         nbs_js_download(/\.wav$/i.test(outName) ? outName : outName + ".wav", nbs_js_bytes_to_b64(bytes), 1).then(function (finalName) {
@@ -404,6 +416,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
         });
       } else if (window.lamejs && typeof lamejs.Mp3Encoder === "function") {
         var enc = new lamejs.Mp3Encoder(2, 44100, 192);
+        var encStart = performance.now();
         var chunks = [];
         for (var p = 0; p < total; p += 1152) {
           var n = Math.min(1152, total - p);
@@ -414,7 +427,13 @@ function nbs_js_export_audio(nbsBase64, name, format) {
           }
           var chunk = enc.encodeBuffer(l, r);
           if (chunk.length) chunks.push(new Uint8Array(chunk));
-          if ((p % (1152 * 200)) === 0) setProg(55 + (p / total) * 35, "正在编码 MP3…");
+          if ((p % (1152 * 200)) === 0) {
+            var ef = p / total;
+            var epct = Math.round(ef * 100);
+            var eel = (performance.now() - encStart) / 1000;
+            var erem = ef > 0.01 ? Math.max(0, Math.round(eel / ef - eel)) : null;
+            setProg(55 + ef * 35, "正在编码 MP3… " + epct + "%" + (erem != null ? " · 剩余约 " + erem + " 秒" : ""));
+          }
         }
         var tail = enc.flush();
         if (tail.length) chunks.push(new Uint8Array(tail));
