@@ -3,6 +3,7 @@
 //
 // Usage: node postbuild.mjs <html5-output-dir>
 import { copyFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, relative, resolve, sep } from "node:path";
 
 const out = resolve(process.argv[2] ?? ".");
@@ -55,6 +56,31 @@ if (!gameJs) {
 }
 const jsPath = join(gameDir, gameJs);
 let js = readFileSync(jsPath, "utf8");
+
+// Texture pages dominate first-load bytes. Convert them to lossless WebP and
+// point the runtime's texture list at the new files. If Pillow is missing the
+// conversion is skipped and the runtime keeps loading PNG.
+const texturePages = readdirSync(gameDir).filter((n) => /_texture_\d+\.png$/i.test(n));
+if (texturePages.length) {
+  const convert = spawnSync("python", [resolve("web/scripts/textures-to-webp.py"), gameDir], {
+    stdio: "inherit"
+  });
+  const allWebp =
+    convert.status === 0 &&
+    texturePages.every((n) => existsSync(join(gameDir, n.replace(/\.png$/i, ".webp"))));
+  if (allWebp) {
+    js = js.replace(/(Minecraft[^"]*_texture_\d+)\.png"/g, '$1.webp"');
+  }
+  writeFileSync(
+    join(out, "textures.json"),
+    JSON.stringify(
+      texturePages.map(
+        (n) => "noteblockstudio/" + (allWebp ? n.replace(/\.png$/i, ".webp") : n)
+      )
+    ),
+    "utf8"
+  );
+}
 
 const audioMatch = js.match(/"audio_file_decode"[\s\S]{0,1500}?(?:var|let)\s+\w+\s*=\s*(\w+)\([^;]{0,500}?"tmp\.file"/);
 const bufferMatch = js.match(/"buffer_load"[\s\S]{0,800}?\.\w+\s*=\s*(\w+)\([^;]{0,500}?"tmp\.file"/);
@@ -226,6 +252,42 @@ if (!html.includes('src="wrapper.js"')) {
 }
 if (htmlChanged) writeFileSync(htmlPath, html, "utf8");
 copyFileSync(htmlPath, join(out, "index.html"));
+
+// Workers static assets default to "max-age=0, must-revalidate", which makes
+// every visit re-check every texture/sound and adds seconds of latency per
+// request on slow links. GameMaker can only draw after all texture pages load,
+// so give the immutable runtime assets a real cache lifetime.
+writeFileSync(
+  join(out, "_headers"),
+  [
+    "/index.html",
+    "  Cache-Control: no-cache",
+    "",
+    "/wrapper.js",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    "",
+    "/fflate.min.js",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    "",
+    "/lame.min.js",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    "",
+    "/favicon.ico",
+    "  Cache-Control: public, max-age=604800",
+    "",
+    "/sounds.json",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/noteblockstudio/*",
+    "  Cache-Control: public, max-age=604800, stale-while-revalidate=86400",
+    "",
+    "/noteblockstudio/*.js",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    ""
+  ].join("\n"),
+  "utf8"
+);
 
 // The stock export ships desktop-only Python/ffmpeg/7za/DLL assets. Keeping
 // them in the public web deployment wastes >30 MB and exposes binaries that

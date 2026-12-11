@@ -18,8 +18,12 @@ npm run deploy
 1. 将上游源码复制到 `work/src`。
 2. 在副本上应用 `web/patches/` 中的补丁。
 3. 使用 GameMaker 2022.0.3 LTS 导出 HTML5 到 `work/out`。
-4. `web/postbuild.mjs` 注入 Web 包装、音色清单和页面入口。
+4. `web/postbuild.mjs` 注入 Web 包装、音色清单、纹理清单和页面入口。
 5. 产物发布到 `dist/`。
+
+纹理页会转换为无损 WebP（`web/scripts/textures-to-webp.py`），首屏资源约减少 44%。该步骤需要 Python 3 + Pillow；缺失时会自动跳过并继续使用 PNG。
+
+`dist/_headers` 为 Cloudflare Workers 静态资源设置缓存策略：纹理/音色缓存 7 天，带版本查询串的 JS 长期缓存。首次加载仍需下载纹理，之后访问直接命中浏览器缓存。
 
 GameMaker 的临时文件、缓存、npm 缓存都放在 `work/` 下，不占用系统盘缓存目录。`work/`、`dist/`、`output/`、`node_modules/` 不提交。上游桌面版使用的 Python/FFmpeg 二进制未纳入仓库，Web 构建不需要。
 

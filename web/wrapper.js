@@ -346,42 +346,87 @@
     };
   })();
 
-  function decodeToPcm(arrayBuffer) {
+  // HTML5 browsers cap the number of live AudioContexts (Chrome ~6). Creating
+  // one context per instrument made startup stall once that limit was hit.
+  // Decode every instrument with a single shared context instead.
+  var DECODE_RATE = 44100;
+  var decodeCtx = null;
+
+  function getDecodeContext() {
+    if (decodeCtx) return decodeCtx;
     var Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return Promise.resolve(null);
-    var ctx = new Ctx();
+    if (!Ctx) return null;
+    try {
+      // wrapper's AudioContext shim forces 44100, so decodeAudioData already
+      // resamples to the rate the GML expects.
+      decodeCtx = new Ctx();
+    } catch (e) {
+      decodeCtx = null;
+    }
+    return decodeCtx;
+  }
+
+  function audioBufferToPcm(audioBuffer) {
+    var frames = Math.max(1, Math.ceil(audioBuffer.duration * DECODE_RATE));
+    var left = audioBuffer.getChannelData(0);
+    var right = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : left;
+    var bytes = new Uint8Array(frames * 4);
+    var view = new DataView(bytes.buffer);
+    for (var i = 0; i < frames; i++) {
+      var l = Math.max(-1, Math.min(1, left[i]));
+      var r = Math.max(-1, Math.min(1, right[i]));
+      // The native GMaudioTools decoder writes signed 16-bit little-endian
+      // PCM. postbuild.mjs fixes the runtime's extra "- 1.0" conversion.
+      view.setInt16(i * 4, l < 0 ? l * 0x8000 : l * 0x7fff, true);
+      view.setInt16(i * 4 + 2, r < 0 ? r * 0x8000 : r * 0x7fff, true);
+    }
+    return bytes;
+  }
+
+  // Only used if the browser ignored the requested 44100 context rate.
+  function resampleToPcm(audioBuffer) {
+    var Oac = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Oac) return Promise.resolve(null);
+    var frames = Math.max(1, Math.ceil(audioBuffer.duration * DECODE_RATE));
+    var offline = new Oac(2, frames, DECODE_RATE);
+    var source = offline.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(offline.destination);
+    source.start(0);
+    return offline.startRendering().then(audioBufferToPcm);
+  }
+
+  function decodeToPcm(arrayBuffer) {
+    var ctx = getDecodeContext();
+    if (!ctx) return Promise.resolve(null);
     return ctx.decodeAudioData(arrayBuffer.slice(0)).then(function (audioBuffer) {
-      var rate = 44100;
-      var frames = Math.max(1, Math.ceil(audioBuffer.duration * rate));
-      var Oac = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (!Oac) {
-        ctx.close();
-        return null;
-      }
-      var offline = new Oac(2, frames, rate);
-      var source = offline.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(offline.destination);
-      source.start(0);
-      return offline.startRendering().then(function (rendered) {
-        var left = rendered.getChannelData(0);
-        var right = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : left;
-        var bytes = new Uint8Array(frames * 4);
-        var view = new DataView(bytes.buffer);
-        for (var i = 0; i < frames; i++) {
-          var l = Math.max(-1, Math.min(1, left[i]));
-          var r = Math.max(-1, Math.min(1, right[i]));
-          // The native GMaudioTools decoder writes signed 16-bit little-endian
-          // PCM. postbuild.mjs fixes the runtime's extra "- 1.0" conversion.
-          view.setInt16(i * 4, l < 0 ? l * 0x8000 : l * 0x7fff, true);
-          view.setInt16(i * 4 + 2, r < 0 ? r * 0x8000 : r * 0x7fff, true);
-        }
-        ctx.close();
-        return bytes;
-      });
-    }).catch(function () {
-      try { ctx.close(); } catch (e) {}
+      if (Math.abs(audioBuffer.sampleRate - DECODE_RATE) < 1) return audioBufferToPcm(audioBuffer);
+      return resampleToPcm(audioBuffer);
+    }).catch(function (e) {
+      console.warn("[NBS] sound decode failed:", e);
       return null;
+    });
+  }
+
+  function withTimeout(promise, ms, fallback) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        resolve(fallback);
+      }, ms);
+      Promise.resolve(promise).then(function (value) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(value);
+      }, function () {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      });
     });
   }
 
@@ -526,6 +571,7 @@
   }
 
   function loadSounds() {
+    var started = performance.now();
     return fetch("sounds.json", { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (list) {
@@ -533,23 +579,25 @@
         var done = 0;
         setStatus("正在解码音色… 0/" + list.length);
         return Promise.all(list.map(function (item) {
-          return fetch(encodeURI(normalizeUrl(item.path)), { cache: "force-cache" })
+          var job = fetch(encodeURI(normalizeUrl(item.path)), { cache: "force-cache" })
             .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
             .then(function (buf) {
               if (!buf) return null;
-              return decodeToPcm(buf).then(function (pcm) {
-                if (pcm) {
-                  pcmByName[item.name] = pcm;
-                  window.__nbsDebug.decoded = Object.keys(pcmByName).length;
-                } else {
-                  window.__nbsDebug.errors.push(item.name);
-                }
-                done++;
-                setStatus("正在解码音色… " + done + "/" + list.length);
-              });
-            })
-            .catch(function () {});
-        }));
+              return decodeToPcm(buf);
+            });
+          return withTimeout(job, 12000, null).then(function (pcm) {
+            if (pcm) {
+              pcmByName[item.name] = pcm;
+              window.__nbsDebug.decoded = Object.keys(pcmByName).length;
+            } else {
+              window.__nbsDebug.errors.push(item.name);
+            }
+            done++;
+            setStatus("正在解码音色… " + done + "/" + list.length);
+          }).catch(function () {});
+        })).then(function () {
+          window.__nbsDebug.soundsMs = Math.round(performance.now() - started);
+        });
       })
       .catch(function () {});
   }
@@ -567,6 +615,84 @@
     var base = normalizeUrl(String(path)).split("/").pop();
     return !!pcmByName[base];
   };
+
+  // GameMaker loads every texture page during GameMaker_Init(), after the
+  // "正在启动…" status is shown. On a slow link that phase takes most of the
+  // startup time, so report how many pages have arrived instead of leaving
+  // the loader looking stuck.
+  var textureTotal = 0;
+  var texturesLoaded = 0;
+  var trackedTextures = Object.create(null);
+  var imageHooked = false;
+  var texturePhase = false;
+
+  function updateTextureStatus() {
+    if (!texturePhase) return;
+    if (!textureTotal) {
+      setStatus("正在加载资源… " + texturesLoaded);
+    } else {
+      setStatus("正在加载资源… " + Math.min(texturesLoaded, textureTotal) + "/" + textureTotal);
+    }
+  }
+
+  function trackImage(img) {
+    try {
+      var descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+      if (!descriptor || !descriptor.set) return;
+      Object.defineProperty(img, "src", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return descriptor.get.call(img);
+        },
+        set: function (value) {
+          try {
+            var url = String(value);
+            if (/_texture_\d+\.(webp|png)$/i.test(url) && !trackedTextures[url]) {
+              trackedTextures[url] = 1;
+              texturePhase = true;
+              updateTextureStatus();
+              var done = function () {
+                texturesLoaded++;
+                updateTextureStatus();
+              };
+              img.addEventListener("load", done, { once: true });
+              img.addEventListener("error", done, { once: true });
+            }
+          } catch (e) {}
+          return descriptor.set.call(img, value);
+        }
+      });
+    } catch (e) {}
+  }
+
+  function installImageTracker() {
+    if (imageHooked) return;
+    imageHooked = true;
+    var NativeImage = window.Image;
+    if (!NativeImage) return;
+    function WrappedImage(w, h) {
+      var img = w !== undefined ? new NativeImage(w, h) : new NativeImage();
+      trackImage(img);
+      return img;
+    }
+    WrappedImage.prototype = NativeImage.prototype;
+    window.Image = WrappedImage;
+  }
+
+  function loadTextureManifest() {
+    try {
+      fetch("textures.json", { cache: "no-cache" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (list) {
+          if (Array.isArray(list) && list.length) {
+            textureTotal = list.length;
+            updateTextureStatus();
+          }
+        })
+        .catch(function () {});
+    } catch (e) {}
+  }
 
   function startGame() {
     var gm = window.GameMaker_Init;
@@ -592,6 +718,8 @@
 
   makeLoading();
   preSize();
+  installImageTracker();
+  loadTextureManifest();
   // Do not rewrite canvas.width/height on resize: that resets GameMaker's
   // WebGL surface and causes white screens. The game is sized once at startup.
 
