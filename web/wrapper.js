@@ -1,21 +1,23 @@
 /* Post-build browser wrapper. No GameMaker source files are modified.
  *
  * Responsibilities:
- *  - keep the canvas and input in the same coordinate space (DPR = 1)
+ *  - render the canvas at the display's real device-pixel ratio
  *  - size the canvas to the browser viewport before GameMaker starts
  *  - decode bundled OGG instruments to raw PCM in the page
  *  - override the HTML5 audio-decode stub and buffer loader for temp.file
  *  - normalize backslash asset paths used by the desktop-oriented GML
  *  - show a loading screen while sounds are decoded
+ *
+ * DPR handling: GameMaker HTML5 does not scale its backing store itself.
+ * NBS already has HiDPI support (window_scale, hi-res sprites/fonts), so we
+ * expose the real devicePixelRatio to GML and give the canvas a buffer of
+ * viewport * DPR. The CSS size stays at viewport size, which keeps mouse
+ * mapping (runtime uses clientWidth / canvas.width) and logical layout intact.
  */
 (function () {
   "use strict";
 
   document.title = "NBSweb";
-
-  try {
-    Object.defineProperty(window, "devicePixelRatio", { get: function () { return 1; } });
-  } catch (e) {}
 
   // GameMaker's HTML5 buffer-sound path uses a very crude resampler when the
   // AudioContext rate differs from the sound rate. The GML passes 44100, so
@@ -210,21 +212,38 @@
   }
 
   // NBS relayouts from window_width/window_height every frame (control_draw),
-  // so the canvas buffer and CSS size must stay in sync. Previously we only
-  // sized it once, which made later browser resizes CSS-stretch the old frame.
+  // so the canvas buffer and CSS size must stay in sync. The buffer is sized
+  // in device pixels; the CSS box stays in CSS pixels. GameMaker's update_window
+  // then sees the new buffer size and rebuilds the application surface.
   var resizeTimer = null;
+  function getRenderDpr() {
+    var dpr = Number(window.devicePixelRatio) || 1;
+    if (dpr < 1) dpr = 1;
+    // GML rounds macOS scale to 2 or 1; match that so both sides agree.
+    if (/Mac/i.test(navigator.platform || "")) dpr = dpr > 1.1 ? 2 : 1;
+    return dpr;
+  }
+
+  function canvasCssSize() {
+    return {
+      w: Math.max(320, Math.floor(window.innerWidth)),
+      h: Math.max(240, Math.floor(window.innerHeight))
+    };
+  }
+
   function sizeCanvasToViewport() {
     canvas = canvas || document.getElementById("canvas");
     if (!canvas) return;
-    var w = Math.max(320, Math.floor(window.innerWidth));
-    var h = Math.max(240, Math.floor(window.innerHeight));
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    // DPR is pinned to 1 above, so CSS pixels and buffer pixels match exactly.
+    var css = canvasCssSize();
+    var dpr = getRenderDpr();
+    var bw = Math.floor(css.w * dpr);
+    var bh = Math.floor(css.h * dpr);
+    if (canvas.width !== bw) canvas.width = bw;
+    if (canvas.height !== bh) canvas.height = bh;
     // !important prevents GameMaker's own inline window sizing from creating
     // a buffer/CSS mismatch (which would stretch or crop the UI).
-    canvas.style.setProperty("width", w + "px", "important");
-    canvas.style.setProperty("height", h + "px", "important");
+    canvas.style.setProperty("width", css.w + "px", "important");
+    canvas.style.setProperty("height", css.h + "px", "important");
     canvas.style.setProperty("position", "fixed", "important");
     canvas.style.setProperty("left", "0", "important");
     canvas.style.setProperty("top", "0", "important");
@@ -234,19 +253,45 @@
     canvas.style.setProperty("transform", "none", "important");
     canvas.style.setProperty("max-width", "none", "important");
     canvas.style.setProperty("max-height", "none", "important");
-    // If the compositor paints one old frame between the CSS/buffer update and
-    // the next GameMaker draw, contain keeps it uniform instead of stretching.
-    canvas.style.setProperty("object-fit", "contain", "important");
+    // Buffer aspect and CSS aspect are the same; fill avoids fractional
+    // rounding leaving a 1px letterbox line.
+    canvas.style.setProperty("object-fit", "fill", "important");
     canvas.style.setProperty("object-position", "left top", "important");
     canvas.style.display = "block";
     // GML reads these committed values; do not expose every intermediate drag
     // size or update_window() will resize the surface on every frame.
-    window.__nbsViewportW = w;
-    window.__nbsViewportH = h;
+    window.__nbsViewportW = css.w;
+    window.__nbsViewportH = css.h;
+    window.__nbsDpr = dpr;
+  }
+
+  // Browser zoom changes devicePixelRatio without necessarily firing resize.
+  // Re-arm a resolution media query on every change and resize the buffer.
+  var dprQuery = null;
+  function watchDpr() {
+    if (!window.matchMedia) return;
+    if (dprQuery) {
+      if (dprQuery.removeEventListener) dprQuery.removeEventListener("change", onDprChange);
+      else if (dprQuery.removeListener) dprQuery.removeListener(onDprChange);
+    }
+    try {
+      dprQuery = window.matchMedia("(resolution: " + getRenderDpr() + "dppx)");
+    } catch (e) {
+      dprQuery = null;
+      return;
+    }
+    if (dprQuery.addEventListener) dprQuery.addEventListener("change", onDprChange);
+    else if (dprQuery.addListener) dprQuery.addListener(onDprChange);
+  }
+
+  function onDprChange() {
+    setTimeout(sizeCanvasToViewport, 0);
+    setTimeout(watchDpr, 0);
   }
 
   function preSize() {
     sizeCanvasToViewport();
+    watchDpr();
     window.addEventListener("resize", function () {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(sizeCanvasToViewport, 120);

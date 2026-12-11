@@ -79,8 +79,8 @@ if (resources.length) {
 
 // Upstream shrinks the browser canvas by 5 px on startup. That makes the
 // canvas buffer (browser_width - 5) differ from the CSS size (100vw), so the
-// whole UI is scaled by ~1%. The wrapper owns viewport sizing now; use the
-// exact browser size so buffer pixels and CSS pixels stay 1:1.
+// whole UI is scaled by ~1%. The wrapper owns viewport sizing now; the
+// backing store is sized in device pixels (CSS size * DPR) below.
 const controlCreatePath = join(project, "scripts", "control_create", "control_create.gml");
 let controlCreate = readFileSync(controlCreatePath, "utf8");
 
@@ -89,9 +89,11 @@ const oldBrowserSizeBlock =
 const newBrowserSizeBlock = `if (os_browser != browser_not_a_browser) {
 		// The wrapper owns the viewport. Do not clamp to the desktop 800x500
 		// minimum; narrow/zoomed browser windows must still fill the page.
+		// The actual size is applied after window_scale is known (see below):
+		// the canvas buffer must be CSS size * devicePixelRatio so HiDPI
+		// displays render at native resolution instead of upscaling.
 		window_set_min_width(320)
 		window_set_min_height(240)
-		window_set_size(browser_width, browser_height)
 	} else {
 		window_set_min_width(800)
 		window_set_min_height(500)
@@ -101,6 +103,33 @@ if (!oldBrowserSizeBlock.test(controlCreate)) {
   process.exit(1);
 }
 controlCreate = controlCreate.replace(oldBrowserSizeBlock, newBrowserSizeBlock);
+
+// window_scale is dpi/96 on desktop, and HTML5 reports dpi as 96 * DPR.
+// Give the backing store CSS size * DPR so it matches the physical display.
+// window_scale stays the independent UI zoom: update_window keeps rw =
+// window_width / window_scale, which is the CSS size unless the user zooms.
+// The browser canvas already fills the viewport, so desktop maximize() is
+// meaningless here and can queue a resize against the CSS viewport.
+const oldMaximize = "\tif (!isplayer) window_maximize()\n";
+if (!controlCreate.includes(oldMaximize)) {
+  console.error("Expected initial window_maximize not found in control_create.gml");
+  process.exit(1);
+}
+controlCreate = controlCreate.replace(
+  oldMaximize,
+  "\tif (!isplayer && os_browser == browser_not_a_browser) window_maximize()\n"
+);
+
+const oldScaleLine = "\tif (window_scale > 2 && is_mobile()) window_scale = 2\n";
+if (!controlCreate.includes(oldScaleLine)) {
+  console.error("Expected window_scale clamp not found in control_create.gml");
+  process.exit(1);
+}
+controlCreate = controlCreate.replace(
+  oldScaleLine,
+  oldScaleLine +
+    "\tif (os_browser != browser_not_a_browser) window_set_size(floor(browser_width * (display_get_dpi_x() / 96)), floor(browser_height * (display_get_dpi_x() / 96)))\n"
+);
 
 const oldMinSizeBlock =
   /if \(!macos_is_retina\(\)\) \{\s*window_set_min_width\(800 \* window_scale\)\s*window_set_min_height\(500 \* window_scale\)\s*\} else \{\s*window_set_min_width\(800 \* window_scale \/ 2\)\s*window_set_min_height\(500 \* window_scale \/ 2\)\s*\}/;

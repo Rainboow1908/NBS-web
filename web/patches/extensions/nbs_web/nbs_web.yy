@@ -70,6 +70,7 @@
           ],"documentation":"Gzip bytes and download them in the browser.",},
         {"resourceType":"GMExtensionFunction","resourceVersion":"1.0","name":"nbs_js_viewport_width","externalName":"nbs_js_viewport_width","kind":2,"help":"nbs_js_viewport_width()","hidden":false,"returnType":1,"argCount":0,"args":[],"documentation":"Live browser viewport width.",},
         {"resourceType":"GMExtensionFunction","resourceVersion":"1.0","name":"nbs_js_viewport_height","externalName":"nbs_js_viewport_height","kind":2,"help":"nbs_js_viewport_height()","hidden":false,"returnType":1,"argCount":0,"args":[],"documentation":"Live browser viewport height.",},
+        {"resourceType":"GMExtensionFunction","resourceVersion":"1.0","name":"nbs_js_render_scale","externalName":"nbs_js_render_scale","kind":2,"help":"nbs_js_render_scale()","hidden":false,"returnType":1,"argCount":0,"args":[],"documentation":"Current device pixel ratio used for rendering.",},
       ],"constants":[],"ProxyFiles":[],"copyToTargets":32,"usesRunnerInterface":false,"order":[
         {"name":"nbs_js_pick_file","path":"extensions/nbs_web/nbs_web.yy",},
         {"name":"nbs_js_take_inbox","path":"extensions/nbs_web/nbs_web.yy",},
@@ -88,6 +89,7 @@
         {"name":"nbs_js_gzip_download","path":"extensions/nbs_web/nbs_web.yy",},
         {"name":"nbs_js_viewport_width","path":"extensions/nbs_web/nbs_web.yy",},
         {"name":"nbs_js_viewport_height","path":"extensions/nbs_web/nbs_web.yy",},
+        {"name":"nbs_js_render_scale","path":"extensions/nbs_web/nbs_web.yy",},
       ],},
   ],
   "HTML5CodeInjection": "<script src=\"noteblockstudio/tph_nbs_web.js\"></script>",

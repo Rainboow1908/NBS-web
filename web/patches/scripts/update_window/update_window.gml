@@ -7,11 +7,21 @@ function update_window() {
 	// window_set_rectangle calls. NBS still relayouts from window_width/height
 	// in control_draw(), so the UI adapts instead of being clipped.
 	if (os_browser != browser_not_a_browser) {
-		var bww, bhh;
-		// browser_width/browser_height are fixed at startup in HTML5. The
-		// extension reads the live viewport so resizing after load works.
-		bww = nbs_js_viewport_width()
-		bhh = nbs_js_viewport_height()
+		var bww, bhh, bscale;
+		// The canvas backing store is always CSS size * device pixel ratio.
+		// window_scale stays the independent UI zoom (rw = buffer / scale),
+		// matching how the desktop build handles HiDPI windows.
+		bscale = nbs_js_render_scale()
+		if (bscale <= 0) bscale = 1
+		// Browser zoom changes devicePixelRatio; scale the UI zoom with it so
+		// the layout keeps the same CSS size instead of shrinking/growing.
+		if (variable_global_exists("nbs_last_dpr") && global.nbs_last_dpr > 0 && bscale != global.nbs_last_dpr) {
+			window_scale = clamp(window_scale * bscale / global.nbs_last_dpr, 0.5, 4)
+			hires = (window_scale > 1.25)
+		}
+		global.nbs_last_dpr = bscale
+		bww = floor(nbs_js_viewport_width() * bscale)
+		bhh = floor(nbs_js_viewport_height() * bscale)
 		if (bww <= 0 || bhh <= 0) return 0
 		if (window_width == bww && window_height == bhh) return 0
 

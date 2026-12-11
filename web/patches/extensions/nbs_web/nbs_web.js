@@ -107,6 +107,16 @@ function nbs_js_viewport_height() {
   );
 }
 
+// Current render scale (device pixels per CSS pixel). The wrapper keeps this
+// in sync on resize/zoom so GML can update window_scale when the browser zoom
+// or display DPI changes.
+function nbs_js_render_scale() {
+  var d = Number(window.__nbsDpr) || Number(window.devicePixelRatio) || 1;
+  if (d < 1) d = 1;
+  if (/Mac/i.test(navigator.platform || "")) d = d > 1.1 ? 2 : 1;
+  return d;
+}
+
 function nbs_js_download(name, base64) {
   var bin = atob(base64 || "");
   var len = bin.length;
