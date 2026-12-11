@@ -205,6 +205,33 @@ for (const [name, kind] of [
 const cursorThrows = (js.match(/\w+\("Cursor type is not supported\."\);/g) || []).length;
 js = js.replace(/\w+\("Cursor type is not supported\."\);/g, "");
 
+// Route GameMaker's message()/show_message() alerts through the 7.css dialog
+// layer. question()/show_question() stay native because GML needs a
+// synchronous boolean.
+const messageFn =
+  /function\s+(\w+)\((\w+)\)\{var\s+(\w+)=yyGetString\(\2\);if\(!\3\)return;alert\((\w+)\(\3\)\)\}/;
+if (messageFn.test(js)) {
+  js = js.replace(messageFn, (_m, fn, arg, text, conv) =>
+    `function ${fn}(${arg}){var ${text}=yyGetString(${arg});if(!${text})return;var __nbsMsg=${conv}(${text});` +
+    `if(window.__nbsDialog){window.__nbsDialog.alert(__nbsMsg,"NBSweb");return;}alert(__nbsMsg)}`
+  );
+} else {
+  console.warn("[postbuild] message() alert pattern not found");
+}
+const messageFn2 =
+  /function\s+(\w+)\((\w+),(\w+)\)\{\2=yyGetString\(\2\);if\(!\2\)return;alert\(\2\)\}/;
+if (messageFn2.test(js)) {
+  js = js.replace(
+    messageFn2,
+    (_m, fn, arg, caption) =>
+      `function ${fn}(${arg},${caption}){${arg}=yyGetString(${arg});if(!${arg})return;` +
+      `var __nbsTitle=yyGetString(${caption});` +
+      `if(window.__nbsDialog){window.__nbsDialog.alert(${arg},__nbsTitle||"NBSweb");return;}alert(${arg})}`
+  );
+} else {
+  console.warn("[postbuild] show_message() alert pattern not found");
+}
+
 // Browser caches tph_nbs_web.js independently of the page. Bust it on every
 // build so new extension functions are actually loaded after a deploy.
 js = js.replace(/"tph_nbs_web\.js"/g, '"tph_nbs_web.js?v=' + Date.now() + '"');
@@ -213,6 +240,8 @@ writeFileSync(jsPath, js, "utf8");
 
 // --- 4. HTML wrapper --------------------------------------------------------
 copyFileSync(resolve("web/wrapper.js"), join(out, "wrapper.js"));
+copyFileSync(resolve("web/dialogs.js"), join(out, "dialogs.js"));
+copyFileSync(resolve("web/vendor/7.css"), join(out, "7.css"));
 copyFileSync(resolve("web/default-settings.ini"), join(out, "default-settings.ini"));
 copyFileSync(resolve("web/vendor/fflate.min.js"), join(out, "fflate.min.js"));
 copyFileSync(resolve("web/vendor/lame.min.js"), join(out, "lame.min.js"));
@@ -246,6 +275,14 @@ if (!html.includes('rel="icon"')) {
   html = html.replace("</head>", '        <link rel="icon" type="image/x-icon" href="favicon.ico?v=' + Date.now() + '">\n    </head>');
   htmlChanged = true;
 }
+if (!html.includes('href="7.css')) {
+  html = html.replace("</head>", '        <link rel="stylesheet" href="7.css?v=' + Date.now() + '">\n    </head>');
+  htmlChanged = true;
+}
+if (!html.includes('src="dialogs.js')) {
+  html = html.replace("</head>", '        <script src="dialogs.js?v=' + Date.now() + '"></script>\n    </head>');
+  htmlChanged = true;
+}
 if (!html.includes('src="wrapper.js"')) {
   html = html.replace("</body>", '        <script src="wrapper.js?v=' + Date.now() + '"></script>\n    </body>');
   htmlChanged = true;
@@ -270,6 +307,12 @@ writeFileSync(
     "  Cache-Control: public, max-age=31556952, immutable",
     "",
     "/lame.min.js",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    "",
+    "/7.css",
+    "  Cache-Control: public, max-age=31556952, immutable",
+    "",
+    "/dialogs.js",
     "  Cache-Control: public, max-age=31556952, immutable",
     "",
     "/favicon.ico",

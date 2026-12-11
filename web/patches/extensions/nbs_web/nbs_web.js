@@ -117,11 +117,26 @@ function nbs_js_render_scale() {
   return d;
 }
 
-function nbs_js_download(name, base64) {
-  var bin = atob(base64 || "");
-  var len = bin.length;
-  var bytes = new Uint8Array(len);
-  for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+// The filename comes from get_save_filename_ext, which now shows an async
+// 7.css prompt. Wait for that answer before starting the actual download.
+function nbs_js_await_name(name) {
+  var pending = window.__nbsNamePromise;
+  if (pending) {
+    window.__nbsNamePromise = null;
+    window.__nbsNameResult = undefined;
+    return Promise.resolve(pending).then(function (value) {
+      return value ? value : null;
+    });
+  }
+  if (window.__nbsNameResult !== undefined) {
+    var result = window.__nbsNameResult;
+    window.__nbsNameResult = undefined;
+    return Promise.resolve(result ? result : null);
+  }
+  return Promise.resolve(name || "song.nbs");
+}
+
+function nbs_js_start_download(name, bytes, silent) {
   var blob = new Blob([bytes], { type: "application/octet-stream" });
   var url = URL.createObjectURL(blob);
   var a = document.createElement("a");
@@ -134,7 +149,22 @@ function nbs_js_download(name, base64) {
     URL.revokeObjectURL(url);
     if (a.parentNode) a.parentNode.removeChild(a);
   }, 1500);
-  return 1;
+  if (!silent && window.__nbsToast) window.__nbsToast("已保存：" + a.download, 4000);
+}
+
+function nbs_js_download(name, base64, silent) {
+  var bin = atob(base64 || "");
+  var len = bin.length;
+  var bytes = new Uint8Array(len);
+  for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return nbs_js_await_name(name).then(function (finalName) {
+    if (!finalName) {
+      if (window.__nbsToast) window.__nbsToast("已取消保存");
+      return null;
+    }
+    nbs_js_start_download(finalName, bytes, silent);
+    return finalName;
+  });
 }
 
 function nbs_js_open_url(url) {
@@ -204,8 +234,12 @@ function nbs_js_take_export_request() {
 var nbs_capture = null;
 
 function nbs_js_export_audio(nbsBase64, name, format) {
+  var progress = window.__nbsDialog ? window.__nbsDialog.progress("导出音频", "正在导出音频") : null;
+  function setProg(value, text) {
+    if (progress) progress.set(value, text);
+  }
   try {
-    if (window.__nbsToast) window.__nbsToast("正在离线渲染音频…");
+    setProg(5, "正在解析歌曲…");
     var pcmMap = window.__nbsPcmByName || {};
     var raw = nbs_js_b64_to_bytes(nbsBase64);
     var view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -278,6 +312,7 @@ function nbs_js_export_audio(nbsBase64, name, format) {
       "flute.ogg", "bell.ogg", "icechime.ogg", "iron_xylophone.ogg", "cow_bell.ogg",
       "didgeridoo.ogg", "bit.ogg", "banjo.ogg", "pling.ogg", "xylobone.ogg"
     ];
+    setProg(15, "正在准备音轨…");
     var maxTick = Math.max(songLength, notes.reduce(function (m, n) { return Math.max(m, n.tick); }, 0));
     var duration = Math.max(1, maxTick / Math.max(0.1, tempo) + 2);
     var ctx = new OfflineAudioContext(2, Math.ceil(duration * 44100), 44100);
@@ -319,7 +354,22 @@ function nbs_js_export_audio(nbsBase64, name, format) {
       }
       source.start(note.tick / Math.max(0.1, tempo));
     });
+    setProg(25, "正在离线渲染音轨…");
+    // OfflineAudioContext has no progress event. Suspending at intervals gives
+    // real progress for long songs instead of sitting at 25% for a minute.
+    var renderStep = Math.max(1, Math.min(5, duration / 20));
+    for (var rt = renderStep; rt < duration; rt += renderStep) {
+      (function (t) {
+        try {
+          ctx.suspend(t).then(function () {
+            setProg(25 + (t / duration) * 25, "正在渲染 " + Math.round((t / duration) * 100) + "%");
+            ctx.resume();
+          }).catch(function () {});
+        } catch (e) {}
+      })(rt);
+    }
     return ctx.startRendering().then(function (audio) {
+      setProg(55, "正在写入文件…");
       var left = audio.getChannelData(0);
       var right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
       var total = left.length;
@@ -343,8 +393,15 @@ function nbs_js_export_audio(nbsBase64, name, format) {
         for (var i = 0; i < total; i++) {
           dv.setInt16(44 + i * 4, Math.max(-1, Math.min(1, left[i])) * 32767, true);
           dv.setInt16(46 + i * 4, Math.max(-1, Math.min(1, right[i])) * 32767, true);
+          if ((i & 16383) === 0) setProg(55 + (i / total) * 35, "正在写入 WAV…");
         }
-        nbs_js_download(/\.wav$/i.test(outName) ? outName : outName + ".wav", nbs_js_bytes_to_b64(bytes));
+        setProg(92, "正在保存 WAV…");
+        nbs_js_download(/\.wav$/i.test(outName) ? outName : outName + ".wav", nbs_js_bytes_to_b64(bytes), 1).then(function (finalName) {
+          if (progress) {
+            if (finalName) progress.done("已导出：" + finalName);
+            else progress.fail("已取消保存");
+          }
+        });
       } else if (window.lamejs && typeof lamejs.Mp3Encoder === "function") {
         var enc = new lamejs.Mp3Encoder(2, 44100, 192);
         var chunks = [];
@@ -357,23 +414,32 @@ function nbs_js_export_audio(nbsBase64, name, format) {
           }
           var chunk = enc.encodeBuffer(l, r);
           if (chunk.length) chunks.push(new Uint8Array(chunk));
+          if ((p % (1152 * 200)) === 0) setProg(55 + (p / total) * 35, "正在编码 MP3…");
         }
         var tail = enc.flush();
         if (tail.length) chunks.push(new Uint8Array(tail));
         var size = chunks.reduce(function (a, c) { return a + c.length; }, 0);
         var mp3 = new Uint8Array(size), at = 0;
         chunks.forEach(function (c) { mp3.set(c, at); at += c.length; });
-        nbs_js_download(/\.mp3$/i.test(outName) ? outName : outName + ".mp3", nbs_js_bytes_to_b64(mp3));
+        setProg(92, "正在保存 MP3…");
+        nbs_js_download(/\.mp3$/i.test(outName) ? outName : outName + ".mp3", nbs_js_bytes_to_b64(mp3), 1).then(function (finalName) {
+          if (progress) {
+            if (finalName) progress.done("已导出：" + finalName);
+            else progress.fail("已取消保存");
+          }
+        });
       }
       return 1;
     }).catch(function (e) {
       console.warn("[NBS] offline audio export failed:", e);
-      if (window.__nbsToast) window.__nbsToast("音频导出失败：" + e);
+      if (progress) progress.fail("导出失败：" + e);
+      else if (window.__nbsToast) window.__nbsToast("音频导出失败：" + e);
       return 0;
     });
   } catch (e) {
     console.warn("[NBS] offline audio export failed:", e);
-    if (window.__nbsToast) window.__nbsToast("音频导出失败：" + e);
+    if (progress) progress.fail("导出失败：" + e);
+    else if (window.__nbsToast) window.__nbsToast("音频导出失败：" + e);
     return 0;
   }
 }
@@ -394,21 +460,25 @@ function nbs_js_gunzip_base64(base64) {
 
 function nbs_js_download_url(name, url) {
   try {
+    var pendingName = nbs_js_await_name(name);
     fetch(encodeURI(String(url || ""))).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.blob();
     }).then(function (blob) {
-      var a = document.createElement("a");
-      var objectUrl = URL.createObjectURL(blob);
-      a.href = objectUrl;
-      a.download = name || "download.zip";
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () {
-        URL.revokeObjectURL(objectUrl);
-        if (a.parentNode) a.parentNode.removeChild(a);
-      }, 1500);
+      return pendingName.then(function (finalName) {
+        if (!finalName) return;
+        var a = document.createElement("a");
+        var objectUrl = URL.createObjectURL(blob);
+        a.href = objectUrl;
+        a.download = finalName;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () {
+          URL.revokeObjectURL(objectUrl);
+          if (a.parentNode) a.parentNode.removeChild(a);
+        }, 1500);
+      });
     }).catch(function (e) {
       console.warn("[NBS] download failed:", e);
     });
@@ -470,9 +540,28 @@ function nbs_js_confirm(text) {
 }
 
 function nbs_js_prompt(title, def) {
+  var fallback = def || "song.nbs";
+  if (window.__nbsDialog) {
+    // Show the 7.css prompt immediately, but return the default name so the
+    // synchronous GML export can continue. nbs_js_download() waits for the
+    // user's answer before saving.
+    if (!window.__nbsNamePromise) {
+      window.__nbsNameResult = undefined;
+      var pending = window.__nbsDialog.prompt(
+        title || "保存文件",
+        fallback,
+        { label: "文件名", ok: "保存", cancel: "取消" }
+      );
+      window.__nbsNamePromise = pending;
+      pending.then(function (value) {
+        window.__nbsNameResult = value;
+      });
+    }
+    return fallback;
+  }
   try {
     if (typeof window.prompt === "function") {
-      var v = window.prompt(title || "File name", def || "song.nbs");
+      var v = window.prompt(title || "File name", fallback);
       return v == null ? "" : v;
     }
   } catch (e) {}

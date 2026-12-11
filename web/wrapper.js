@@ -86,6 +86,10 @@
   }
 
   function toast(text, ms) {
+    if (window.__nbsDialog) {
+      window.__nbsDialog.notify(String(text || ""), "NBSweb", ms || 6000);
+      return;
+    }
     ensureUiCss();
     var el = document.getElementById("nbs-toast");
     if (!el) {
@@ -101,15 +105,62 @@
   window.__nbsToast = toast;
 
   window.__nbsUnsupported = function (kind) {
-    toast(
+    var text =
       kind === "open"
         ? "网页版暂不支持打开文件。请使用桌面版，或等待后续的 Web 文件桥。"
-        : "网页版暂不支持保存文件。请使用桌面版，或等待后续的 Web 文件桥。"
-    );
+        : "网页版暂不支持保存文件。请使用桌面版，或等待后续的 Web 文件桥。";
+    if (window.__nbsDialog) window.__nbsDialog.alert(text, "NBSweb");
+    else toast(text);
   };
+
+  function copyText(text, done) {
+    function fallback() {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (done) done(ok ? "已复制错误信息" : "复制失败，请手动选择错误文本");
+      } catch (e) {
+        if (done) done("复制失败，请手动选择错误文本");
+      }
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          if (done) done("已复制错误信息");
+        }).catch(fallback);
+      } else {
+        fallback();
+      }
+    } catch (e) {
+      fallback();
+    }
+  }
 
   function showFatal(message) {
     hideLoading();
+    var value = String(message || "未知错误");
+    if (window.__nbsDialog) {
+      window.__nbsDialog.alert("运行错误：" + value.slice(0, 900), "运行错误", {
+        sticky: true,
+        actions: [
+          {
+            label: "复制错误",
+            onClick: function () {
+              copyText(value, function (msg) { toast(msg); });
+            }
+          },
+          { label: "重新加载", onClick: function () { location.reload(); } }
+        ]
+      });
+      return;
+    }
     ensureUiCss();
     var el = document.getElementById("nbs-fatal");
     if (!el) {
